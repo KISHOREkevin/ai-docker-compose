@@ -1,4 +1,5 @@
 from pathlib import Path
+from .databaseDetector import detectDatabaseConnections
 
 EXTENSION_LIST = {
     # JavaScript ecosystem
@@ -662,7 +663,8 @@ def detectApplications(manifestFiles: set):
 
             if dependencies.intersection({"pymongo", "motor"}):
                 databases.add("MongoDB")
-
+            if dependencies.intersection({"sqlite3", "better-sqlite3", "aiosqlite"}):
+                databases.add("SQLite")
             if "redis" in dependencies:
                 databases.add("Redis")
 
@@ -679,6 +681,14 @@ def detectApplications(manifestFiles: set):
             str(manifestFile.parent),
             sorted(frameworks)
         )
+        databaseConnections = detectDatabaseConnections(
+            str(manifestFile.parent),
+            dependencies,
+        )
+        databases.update(
+            connection["type"]
+            for connection in databaseConnections
+        )
         applications[projectName] = {
             "path": str(manifestFile.parent),
             "type": applicationType,
@@ -686,7 +696,8 @@ def detectApplications(manifestFiles: set):
             "databases": sorted(databases),
             "dependencies": sorted(dependencies),
             "scripts": scripts,
-            "runtime_info":runtimeInfo
+            "runtime_info":runtimeInfo,
+            "database_connections": databaseConnections,
         }
 
     return applications
@@ -889,6 +900,8 @@ def detectRuntime(applicationPath: str, frameworks: list) -> dict:
     # --------------------------------------------------
     # 6. Read source files
     # --------------------------------------------------
+    import tokenize
+    import io
     sourceContents = []
 
     for filepath in sourceFiles:
@@ -897,8 +910,21 @@ def detectRuntime(applicationPath: str, frameworks: list) -> dict:
         except (OSError, UnicodeDecodeError):
             continue
 
-        sourceContents.append((filepath, content))
+        if filepath.suffix.lower() == ".py":
+            try:
+                tokens = tokenize.generate_tokens(
+                    io.StringIO(content).readline
+                )
 
+                content = tokenize.untokenize(
+                    token
+                    for token in tokens
+                    if token.type != tokenize.COMMENT
+                )
+            except (tokenize.TokenError, IndentationError):
+                continue
+
+        sourceContents.append((filepath, content))
     # --------------------------------------------------
     # 7. Detect ports from framework configuration
     # --------------------------------------------------
@@ -1010,28 +1036,15 @@ def detectRuntime(applicationPath: str, frameworks: list) -> dict:
                 ):
                     return result
 
-    print(f"\n[DEBUG] Application: {applicationPath}")
-    print(f"[DEBUG] Runtime: {result['runtime']}")
-    print(f"[DEBUG] Package scripts: {scripts}")
+   
 
-    for filepath, content in sourceContents:
-        if filepath.name in {
-            "server.js",
-            "index.js",
-            "app.js",
-            "next.config.js",
-            "next.config.mjs",
-            "next.config.ts",
-        }:
-            print(f"\n[DEBUG] File: {filepath}")
-            print(content[:3000])
+   
     # --------------------------------------------------
     # 10. Supply framework defaults separately
     # --------------------------------------------------
     frameworkDefaults = {
         "Express": 3000,
         "Fastify": 3000,
-        "React": 3000,
         "Vite": 5173,
         "Next.js": 3000,
         "FastAPI": 8000,
